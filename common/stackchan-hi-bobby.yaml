@@ -3,7 +3,7 @@
 # Add this package next to stackchan-voice-assistant-base.yaml. The stock wake
 # words stay available; choose the active one in Home Assistant.
 substitutions:
-  hi_bobby_model_file: github://jaysonsantos/esphome-yaml/micro_wake_word/hi_bobby.json@hi-bobby-idle-motion
+  hi_bobby_model_file: github://jaysonsantos/esphome-yaml/micro_wake_word/hi_bobby.json@main
 
 micro_wake_word:
   models:
