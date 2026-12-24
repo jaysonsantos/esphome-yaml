@@ -7,6 +7,7 @@
 # and not the stock factory file.
 substitutions:
   hi_bobby_model_file: ../../micro_wake_word/hi_bobby.json
+  bobby_model_file: ../../micro_wake_word/bobby.json
   speaker_volume_max: "1.0"
   listen_after_interrupt: "true"
 
@@ -26,7 +27,7 @@ packages:
 esphome:
   project:
     name: m5stack.stackchan-voice-assistant
-    version: 2026.12.1-hi-bobby.4-camera
+    version: 2026.12.1-hi-bobby.5-camera
 
 improv_serial:
 

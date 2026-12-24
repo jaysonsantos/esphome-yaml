@@ -1,9 +1,10 @@
-# The stock StackChan voice assistant with the wake word "hi bobby" and the idle
+# The stock StackChan voice assistant with the wake words "hi bobby" and "bobby" and the idle
 # head movement of the original firmware. Everything else, also the device name
 # and its MAC suffix, comes from the stock factory file, so a device that runs
 # the stock firmware keeps its Home Assistant entities after an OTA update.
 substitutions:
   hi_bobby_model_file: ../../micro_wake_word/hi_bobby.json
+  bobby_model_file: ../../micro_wake_word/bobby.json
   speaker_volume_max: "1.0"
   listen_after_interrupt: "true"
 
@@ -27,7 +28,7 @@ wifi:
 
 esphome:
   project:
-    version: 2026.12.1-hi-bobby.4
+    version: 2026.12.1-hi-bobby.5
 
 button:
   # "Restart SoC" asks the PMIC for a power cycle, which did not restart the
