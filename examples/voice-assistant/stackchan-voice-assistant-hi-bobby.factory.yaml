@@ -1,0 +1,34 @@
+# The stock StackChan voice assistant with the wake word "hi bobby" and the idle
+# head movement of the original firmware. Everything else, also the device name
+# and its MAC suffix, comes from the stock factory file, so a device that runs
+# the stock firmware keeps its Home Assistant entities after an OTA update.
+substitutions:
+  hi_bobby_model_file: ../../micro_wake_word/hi_bobby.json
+  speaker_volume_max: "1.0"
+
+packages:
+  stock: !include stackchan-voice-assistant.factory.yaml
+  wifi_recovery: !include ../../common/stackchan-wifi-recovery.yaml
+  idle_motion: !include ../../common/stackchan-idle-motion.yaml
+  reply_face: !include ../../common/stackchan-reply-face.yaml
+  timers: !include ../../common/stackchan-timers.yaml
+  tap: !include ../../common/stackchan-tap.yaml
+  panel: !include ../../common/stackchan-panel.yaml
+  hi_bobby: !include ../../common/stackchan-hi-bobby.yaml
+  wifi_realtime: !include ../../common/stackchan-wifi-realtime.yaml
+
+wifi:
+  # The stock file switches Bluetooth on at every drop, and then ESPHome does not
+  # restart the Wi-Fi radio any more. Bluetooth provisioning still runs after a
+  # restart without a Wi-Fi.
+  on_disconnect: !remove
+
+esphome:
+  project:
+    version: 2026.12.1-hi-bobby.3
+
+button:
+  # "Restart SoC" asks the PMIC for a power cycle, which did not restart the
+  # tested device.
+  - platform: restart
+    name: "Restart"

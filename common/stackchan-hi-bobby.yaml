@@ -1,0 +1,27 @@
+# Adds the wake word "hi bobby" to the StackChan voice assistant.
+#
+# Add this package next to stackchan-voice-assistant-base.yaml. The stock wake
+# words stay available; choose the active one in Home Assistant.
+substitutions:
+  hi_bobby_model_file: github://jaysonsantos/esphome-yaml/micro_wake_word/hi_bobby.json@hi-bobby-idle-motion
+
+micro_wake_word:
+  models:
+    - model: ${hi_bobby_model_file}
+      id: hi_bobby
+
+select:
+  - platform: template
+    id: !extend wake_word_sensitivity
+    on_value:
+      # Runs after the cutoffs of the stock models. Measured with the quantized
+      # model on 76 hours of speech, meetings and music that were not in the
+      # training, 31 hours of them Portuguese. FAPH = false activations per hour.
+      - lambda: |-
+          if (x == "Slightly sensitive") {
+            id(hi_bobby).set_probability_cutoff(230);  // 0.90 -> 0.12 FAPH
+          } else if (x == "Moderately sensitive") {
+            id(hi_bobby).set_probability_cutoff(215);  // 0.84 -> 0.25 FAPH
+          } else if (x == "Very sensitive") {
+            id(hi_bobby).set_probability_cutoff(200);  // 0.78 -> 0.43 FAPH
+          }
