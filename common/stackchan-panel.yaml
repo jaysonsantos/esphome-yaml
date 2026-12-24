@@ -111,6 +111,9 @@ script:
           lv_label_set_text(id(panel_ha), ha ? "HA connected" : "HA not connected");
           lv_obj_set_style_text_color(id(panel_network), lv_color_hex(online ? 0xFFFFFF : 0xFFB4AB), 0);
           lv_obj_set_style_text_color(id(panel_ha), lv_color_hex(ha ? 0x7DDC9A : 0xFFB4AB), 0);
+          const bool muted = id(mute).state;
+          lv_label_set_text(id(panel_mic_text), muted ? "Microphone is off" : "Microphone is on");
+          lv_obj_set_style_bg_color(id(panel_mic), lv_color_hex(muted ? 0xB3261E : 0x39414A), 0);
 
 lvgl:
   top_layer:
@@ -132,7 +135,7 @@ lvgl:
             - label:
                 id: panel_network
                 x: 14
-                y: 12
+                y: 10
                 width: 196
                 height: 22
                 long_mode: dot
@@ -141,30 +144,30 @@ lvgl:
                 id: panel_signal
                 align: top_right
                 x: -14
-                y: 12
+                y: 10
                 text: ""
             - label:
                 id: panel_address
                 x: 14
-                y: 38
+                y: 34
                 text: ""
             - label:
                 id: panel_ha
                 align: top_right
                 x: -14
-                y: 38
+                y: 34
                 text: ""
             - label:
                 x: 14
-                y: 77
+                y: 64
                 text: "Volume"
             - slider:
                 id: panel_volume
                 x: 122
-                y: 82
+                y: 69
                 width: 172
                 height: 14
-                ext_click_area: 14
+                ext_click_area: 10
                 min_value: 0
                 max_value: 100
                 bg_color: 0x39414A
@@ -179,15 +182,15 @@ lvgl:
                       volume: !lambda return x / 100.0f;
             - label:
                 x: 14
-                y: 121
+                y: 100
                 text: "Brightness"
             - slider:
                 id: panel_brightness
                 x: 122
-                y: 126
+                y: 105
                 width: 172
                 height: 14
-                ext_click_area: 14
+                ext_click_area: 10
                 # At 0 the screen would be black and the panel out of reach.
                 min_value: 10
                 max_value: 100
@@ -201,11 +204,35 @@ lvgl:
                   - light.turn_on:
                       id: lcd_backlight
                       brightness: !lambda return x / 100.0f;
+            # The same switch as "Microphone Mute" in Home Assistant. It keeps its
+            # state after a restart.
+            - button:
+                id: panel_mic
+                x: 14
+                y: 132
+                width: 292
+                height: 42
+                radius: 12
+                shadow_width: 0
+                bg_color: 0x39414A
+                text_color: 0xFFFFFF
+                on_click:
+                  - if:
+                      condition:
+                        lambda: return id(face_covered);
+                      then:
+                        - switch.toggle: mute
+                        - script.execute: panel_refresh
+                widgets:
+                  - label:
+                      id: panel_mic_text
+                      align: center
+                      text: ""
             - button:
                 x: 14
-                y: 166
+                y: 182
                 width: 172
-                height: 52
+                height: 42
                 radius: 12
                 shadow_width: 0
                 bg_color: 0x18BBF2
@@ -224,9 +251,9 @@ lvgl:
             - button:
                 align: top_right
                 x: -14
-                y: 166
+                y: 182
                 width: 108
-                height: 52
+                height: 42
                 radius: 12
                 shadow_width: 0
                 bg_color: 0x3A2A2C
