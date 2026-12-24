@@ -8,6 +8,11 @@ substitutions:
   timer_finished_sound_file: https://github.com/esphome/home-assistant-voice-pe/raw/dev/sounds/timer_finished.flac
   error_cloud_expired_file: https://github.com/esphome/home-assistant-voice-pe/raw/dev/sounds/error_cloud_expired.mp3
 
+  # The output level at 100% volume. The scale is linear in dB, from -49 dB to
+  # 0 dB at 1.0. More level takes headroom from the echo cancellation, so check
+  # the wake word during playback before raising it.
+  speaker_volume_max: "0.85"
+
   # Micro wake word models
   hi_stackchan_model_file: "https://github.com/m5stack/esphome-yaml/releases/download/2026.3.0/hi_stackchan.json"
   okay_nabu_model_file: https://github.com/kahrendt/microWakeWord/releases/download/okay_nabu_20241226.3/okay_nabu.json
@@ -182,9 +187,14 @@ api:
       variables:
         emotion: string
       then:
-        - stackchan_ui.set_emotion:
-            id: stackchan_face
-            emotion: !lambda return emotion;
+        - if:
+            condition:
+              lambda: return !id(ignore_remote_emotion);
+            then:
+              - lambda: id(remote_emotion) = emotion;
+              - stackchan_ui.set_emotion:
+                  id: stackchan_face
+                  emotion: !lambda return emotion;
     - action: stackchan_say
       variables:
         message: string
@@ -233,6 +243,26 @@ globals:
     type: int
     restore_value: no
     initial_value: ${voice_assist_not_ready_phase_id}
+  # Hooks for the optional packages (reply face, timers, touch). The last emotion
+  # that Home Assistant asked for, and a gate against one that comes too late.
+  - id: remote_emotion
+    type: std::string
+    restore_value: no
+  - id: ignore_remote_emotion
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  # True while something rings until a person stops it. The wake word then only
+  # stops the ring, also in the short pause between two sounds.
+  - id: alert_active
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  # True while a panel covers the face, so a touch belongs to the panel.
+  - id: face_covered
+    type: bool
+    restore_value: no
+    initial_value: "false"
   # Shared animation cursor so switching effects does not jump the pattern.
   - id: led_animation_index
     type: int
@@ -618,6 +648,7 @@ binary_sensor:
     battery_discharging:
       name: "Battery Discharging"
     vbus_good:
+      id: vbus_good
       name: "VBUS Good"
     battery_present:
       name: "Battery Present"
@@ -675,7 +706,9 @@ sensor:
 
   # StackChan body: measured servo positions and the head angles derived from
   # them. `position` and the head `yaw`/`pitch` both come from the same feedback
-  # read, so the extra entities cost no bus traffic.
+  # read, so the extra entities cost no bus traffic. The debounce reports only
+  # the pose after a move: with the idle movement every step would fill the
+  # Home Assistant database.
   - platform: ftservo
     ftservo_id: x_servo
     position:
@@ -683,6 +716,7 @@ sensor:
       name: "Servo X Position"
       filters:
         - delta: 3.0
+        - debounce: 1s
 
   - platform: ftservo
     ftservo_id: y_servo
@@ -691,6 +725,7 @@ sensor:
       name: "Servo Y Position"
       filters:
         - delta: 3.0
+        - debounce: 1s
 
   - platform: stackchan_motion
     stackchan_motion_id: head
@@ -700,12 +735,14 @@ sensor:
       filters:
         - round: 0
         - delta: 1.0
+        - debounce: 1s
     pitch:
       name: "Head Pitch Angle"
       accuracy_decimals: 0
       filters:
         - round: 0
         - delta: 1.0
+        - debounce: 1s
 
 text_sensor:
   # Match the original StackChan firmware: low sensitivity table, level 3.
@@ -1117,7 +1154,7 @@ media_player:
         - http_announcement_source
     volume_increment: 0.05
     volume_min: 0.3
-    volume_max: 0.85
+    volume_max: ${speaker_volume_max}
     on_announcement:
       - if:
           condition:
@@ -1178,8 +1215,16 @@ micro_wake_word:
     # switch), do nothing.
     - if:
         condition:
-          # `mute` ON = microphone muted, so only act when the switch is off.
-          switch.is_off: mute
+          and:
+            # `mute` ON = microphone muted, so only act when the switch is off.
+            - switch.is_off: mute
+            # Two active models can react to the same phrase, and the second one
+            # would stop the assistant that the first one started.
+            - lambda: |-
+                static uint32_t last_ms = 0;
+                const uint32_t previous_ms = last_ms;
+                last_ms = millis();
+                return previous_ms == 0 || last_ms - previous_ms > 1500;
         then:
           # Stop the running voice assistant, otherwise start it.
           - if:
@@ -1192,12 +1237,12 @@ micro_wake_word:
               else:
                 - if:
                     condition:
-                      media_player.is_announcing:
-                        id: speaker_media_player
+                      or:
+                        - media_player.is_announcing:
+                            id: speaker_media_player
+                        - lambda: return id(alert_active);
                     then:
-                      - media_player.stop:
-                          announcement: true
-                          id: speaker_media_player
+                      - script.execute: dismiss_announcement
                     # Start the voice assistant and play the wake sound.
                     else:
                       - script.execute:
@@ -1714,6 +1759,14 @@ script:
               - lambda: return !id(mww).is_running();
           then:
             - micro_wake_word.start
+
+  # Ends a ring, an announcement or a message from Home Assistant.
+  - id: dismiss_announcement
+    then:
+      - lambda: id(alert_active) = false;
+      - media_player.stop:
+          announcement: true
+          id: speaker_media_player
 
   - id: play_sound
     parameters:
