@@ -1,0 +1,248 @@
+# Idle head movement for the StackChan voice assistant.
+#
+# Add this package next to stackchan-voice-assistant-base.yaml. While the
+# assistant is idle the head looks around at random, like the original firmware.
+#
+# The actions, their probabilities and their ranges are ported from
+# firmware/main/stackchan/modifiers/idle_motion.h of
+# https://github.com/m5stack/StackChan, which carries this notice:
+#
+#   SPDX-FileCopyrightText: 2026 M5Stack Technology CO LTD
+#   SPDX-License-Identifier: MIT
+#
+#   Permission is hereby granted, free of charge, to any person obtaining a copy
+#   of this software and associated documentation files (the "Software"), to deal
+#   in the Software without restriction, including without limitation the rights
+#   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+#   copies of the Software, and to permit persons to whom the Software is
+#   furnished to do so, subject to the following conditions:
+#
+#   The above copyright notice and this permission notice shall be included in
+#   all copies or substantial portions of the Software.
+#
+#   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+#   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+#   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+#   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+#   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+#   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+#   SOFTWARE.
+#
+# The random eye and mouth movement of the original (idle_expression.h) is
+# already part of stackchan_ui, so it is not repeated here.
+substitutions:
+  # How long the head stays where a person put it, by hand or with an entity.
+  idle_motion_manual_hold_ms: "120000"
+  # Rest after a conversation, an announcement or a pet before the head moves.
+  idle_motion_resume_ms: "3000"
+  # A move waits at most this long for people to stop talking.
+  idle_motion_speech_wait_ms: "10000"
+
+api:
+  actions:
+    # The numbers "Head Yaw" and "Head Pitch" send both axes with every command,
+    # so two commands in a row can cancel each other. This moves both at once.
+    - action: stackchan_look_at
+      variables:
+        yaw: float
+        pitch: float
+        duration_ms: int
+      then:
+        - lambda: |-
+            if (std::isnan(yaw) || std::isnan(pitch))
+              return;
+            // From now on a person moves the head. A new call replaces the target of
+            // the last one, so a slider or a joystick can send many of them.
+            id(idle_motion_active) = false;
+            // The pitch servo stalls near the top of its travel.
+            id(head)->look_at(clamp(yaw, -164.0f, 164.0f), clamp(pitch, 0.0f, 60.0f), 0,
+                              static_cast<uint16_t>(clamp<int32_t>(duration_ms, 100, 5000)));
+
+globals:
+  - id: idle_motion_next_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: "0"
+  # Until this time a pose change is an after-effect (the torque release lets the
+  # head sag, the pet reaction returns), not a person who moves the head.
+  - id: idle_motion_settle_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: "0"
+  # True while a move that this package started is running.
+  - id: idle_motion_active
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  # The pose the head is expected to be in, NAN when unknown.
+  - id: idle_motion_yaw
+    type: float
+    restore_value: no
+    initial_value: "NAN"
+  - id: idle_motion_pitch
+    type: float
+    restore_value: no
+    initial_value: "NAN"
+
+select:
+  - platform: template
+    id: idle_motion_level
+    name: "Idle movement"
+    icon: "mdi:rotate-360"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_option: Medium
+    options:
+      - "Off"
+      - Low
+      - Medium
+      - High
+
+ota:
+  - platform: esphome
+    id: !extend ota_esphome
+    on_begin:
+      # The update blocks the main loop, so nothing could end a move later.
+      - script.execute: idle_motion_abort
+
+interval:
+  - interval: 100ms
+    then:
+      - script.execute: idle_motion_update
+
+script:
+  # Ends a running idle move at once. Releasing the torque is quieter than
+  # `stop`, which would keep the servos powered to hold the pose.
+  - id: idle_motion_abort
+    then:
+      - lambda: |-
+          if (id(idle_motion_active) && id(head)->is_moving()) {
+            id(x_servo)->set_torque(false);
+            id(y_servo)->set_torque(false);
+          }
+          id(idle_motion_active) = false;
+          id(idle_motion_yaw) = NAN;
+          id(idle_motion_pitch) = NAN;
+          id(idle_motion_next_ms) = millis() + ${idle_motion_resume_ms};
+          id(idle_motion_settle_ms) = id(idle_motion_next_ms);
+
+  # Watches the head and decides when the next move is due.
+  - id: idle_motion_update
+    then:
+      - if:
+          condition:
+            or:
+              - lambda: |-
+                  return id(voice_assistant_phase) != ${voice_assist_idle_phase_id} || id(init_in_progress) ||
+                         id(head_touch_state) != 0 || id(head_pet_moved);
+              - switch.is_on: mute
+              - voice_assistant.is_running:
+              - media_player.is_announcing:
+                  id: speaker_media_player
+          then:
+            - script.execute: idle_motion_abort
+          else:
+            - lambda: |-
+                const uint32_t now = millis();
+                const auto due = [now](uint32_t at) { return static_cast<int32_t>(now - at) >= 0; };
+                const auto hold = [now](const char *reason) {
+                  ESP_LOGD("idle_motion", "Hold: %s", reason);
+                  id(idle_motion_next_ms) = now + ${idle_motion_manual_hold_ms};
+                };
+                const float yaw = id(x_servo)->current_angle();
+                const float pitch = id(y_servo)->current_angle();
+                if (std::isnan(yaw) || std::isnan(pitch))
+                  return;  // no servo feedback yet
+
+                if (id(head)->is_moving()) {
+                  // Home Assistant, a button or the shake reaction moves the head.
+                  if (!id(idle_motion_active)) {
+                    if (due(id(idle_motion_settle_ms))) {
+                      hold("moved by a command");
+                      id(idle_motion_settle_ms) = now + 1000;
+                    } else if (due(id(idle_motion_next_ms) - 10000)) {
+                      // Probably the pet reaction, but it can be the first step of
+                      // a dance that started with a voice command.
+                      id(idle_motion_next_ms) = now + 10000;
+                    }
+                    id(idle_motion_yaw) = NAN;
+                  }
+                  return;
+                }
+
+                // A finished move is up to 3° short and sags when the torque goes, so
+                // its end gets more room. The comparison is false while the pose is NAN.
+                const float limit = id(idle_motion_active) ? 10.0f : 6.0f;
+                const bool off_pose = std::fabs(yaw - id(idle_motion_yaw)) > limit ||
+                                      std::fabs(pitch - id(idle_motion_pitch)) > limit;
+                if (id(idle_motion_active)) {
+                  id(idle_motion_active) = false;
+                  id(idle_motion_settle_ms) = now + 1000;
+                  if (off_pose)
+                    hold("target not reached, blocked or no servo power");
+                } else if (due(id(idle_motion_settle_ms))) {
+                  if (off_pose)
+                    hold("moved by hand");
+                  else if (!std::isnan(id(idle_motion_yaw)))
+                    return id(idle_motion_start)->execute();
+                }
+                id(idle_motion_yaw) = yaw;
+                id(idle_motion_pitch) = pitch;
+
+  # Starts the next move when its time has come.
+  - id: idle_motion_start
+    then:
+      - lambda: |-
+          const uint32_t late = millis() - id(idle_motion_next_ms);
+          if (static_cast<int32_t>(late) < 0 || id(idle_motion_level).current_option() == "Off")
+            return;
+          // The front end runs without noise suppression, so the servos can hide
+          // the wake word. Wait for a pause in the speech, but not for ever: a
+          // television would stop the head completely.
+          if (id(mww)->get_vad_state() && late < ${idle_motion_speech_wait_ms})
+            return;
+          const auto between = [](float low, float high) { return low + random_float() * (high - low); };
+          const auto level = id(idle_motion_level).current_option();
+
+          // On battery the head moves as rarely as on the Low level.
+          float wait_s = between(4.0f, 8.0f);
+          if (level == "Low" || !id(vbus_good).state)
+            wait_s = between(8.0f, 12.0f);
+          else if (level == "High")
+            wait_s = between(2.0f, 4.0f);
+          id(idle_motion_next_ms) = millis() + static_cast<uint32_t>(wait_s * 1000.0f);
+
+          float yaw, pitch, speed;
+          const float action = between(0.0f, 100.0f);
+          if (action < 50.0f) {  // look around: x -0.4..0.4 of ±128°, y -0.95..0.2 of 3..87°
+            yaw = between(-51.0f, 51.0f);
+            pitch = between(5.0f, 53.0f);
+            speed = between(150.0f, 300.0f);
+          } else if (action < 80.0f) {  // a small move from the current pose
+            yaw = id(idle_motion_yaw) + between(-15.0f, 15.0f);
+            pitch = id(idle_motion_pitch) + between(-8.0f, 8.0f);
+            speed = between(100.0f, 250.0f);
+          } else if (action < 90.0f) {  // a quick glance
+            yaw = between(-50.0f, 50.0f);
+            pitch = between(10.0f, 40.0f);
+            speed = between(250.0f, 400.0f);
+          } else {  // face forward again
+            yaw = 0.0f;
+            pitch = between(5.0f, 40.0f);
+            speed = between(100.0f, 300.0f);
+          }
+          // The pitch servo stalls near the top of its travel.
+          yaw = clamp(yaw, -80.0f, 80.0f);
+          pitch = clamp(pitch, 0.0f, 60.0f);
+
+          // The original drives a critically damped spring with a stiffness of
+          // 10 + 640 * (speed / 1000)^2. It is within 1% of the target after
+          // 6.64 / sqrt(stiffness) seconds, whatever the distance is.
+          const float stiffness = 10.0f + 640.0f * (speed / 1000.0f) * (speed / 1000.0f);
+          const auto time_ms = static_cast<uint16_t>(6640.0f / std::sqrt(stiffness));
+          if (id(head)->look_at(yaw, pitch, 0, time_ms)) {
+            id(idle_motion_active) = true;
+            id(idle_motion_yaw) = yaw;
+            id(idle_motion_pitch) = pitch;
+          }
