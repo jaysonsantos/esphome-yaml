@@ -1,0 +1,75 @@
+# Wi-Fi settings for a StackChan that is carried between rooms.
+#
+# Add this package next to stackchan-voice-assistant-base.yaml.
+substitutions:
+  # Look for a better access point only when the signal is weaker than this.
+  wifi_roam_below_dbm: "-67"
+
+wifi:
+  # The default power save lets the access point hold packets back until the next
+  # beacon, which makes the speech stream late on a weak link. ESP-IDF 6.1 allows
+  # this together with Bluetooth; older releases abort, so keep an eye on it if
+  # the framework version changes.
+  power_save_mode: none
+
+# ESPHome looks for a better access point only three times after a connection. A
+# robot that moves to another room later would keep the distant access point.
+interval:
+  - interval: 10s
+    then:
+      - if:
+          condition:
+            and:
+              - wifi.connected:
+              # A scan leaves the channel for some seconds and a change of the access
+              # point drops the connection, so wait until the robot was quiet for a
+              # minute, and look at most every five minutes.
+              - lambda: |-
+                  static uint32_t busy_ms = 0, scan_ms = 0;
+                  const uint32_t now = millis();
+                  if (id(voice_assistant_phase) != ${voice_assist_idle_phase_id} ||
+                      id(speaker_media_player).state != media_player::MEDIA_PLAYER_STATE_IDLE) {
+                    busy_ms = now;
+                    return false;
+                  }
+                  if (now - busy_ms < 60000 || now - scan_ms < 300000 ||
+                      wifi::global_wifi_component->wifi_rssi() >= ${wifi_roam_below_dbm})
+                    return false;
+                  scan_ms = now;
+                  return true;
+          then:
+            - wifi.roam:
+
+# Shows after a connection loss if the robot restarted, and why.
+debug:
+  update_interval: 5min
+
+text_sensor:
+  - platform: debug
+    reset_reason:
+      name: "Reset Reason"
+      entity_category: diagnostic
+
+sensor:
+  - platform: uptime
+    name: "Uptime"
+    update_interval: 5min
+    entity_category: diagnostic
+  - platform: wifi_signal
+    name: "Wi-Fi Signal"
+    update_interval: 5min
+    entity_category: diagnostic
+  - platform: debug
+    # Internal RAM. Wi-Fi, Bluetooth and the audio driver need it in one piece.
+    free:
+      name: "Free Heap"
+      entity_category: diagnostic
+    min_free:
+      name: "Minimum Free Heap"
+      entity_category: diagnostic
+    block:
+      name: "Largest Free Block"
+      entity_category: diagnostic
+    psram:
+      name: "Free PSRAM"
+      entity_category: diagnostic

@@ -1,0 +1,104 @@
+# Brings a StackChan back to the Wi-Fi without a person.
+#
+# Add this package next to stackchan-voice-assistant-base.yaml. ESPHome tries to
+# reconnect by itself, but it does not restart the Wi-Fi radio while a way to
+# provision the device is active, and the factory configuration opens two of them
+# after a drop: Bluetooth at once and the fallback access point after 90 s. So
+# this package restarts the radio after a minute, and again two minutes later,
+# and restarts the device after five minutes. After that restart the behaviour of
+# the base package applies: fallback access point, and a restart after 15 minutes
+# (`reboot_timeout`). A Wi-Fi that is really down causes one extra restart only,
+# because this package acts only after a connection since the start.
+#
+# A factory configuration that enables Bluetooth after a drop must also remove
+# that trigger with `on_disconnect: !remove` under `wifi:`. The face then shows
+# the state from here.
+substitutions:
+  wifi_radio_restart_s: "60"
+  wifi_radio_restart_again_s: "180"
+  wifi_device_restart_s: "300"
+
+globals:
+  - id: wifi_lost_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: "0"
+  # 0 connected or never connected, 1 lost, 2 and 3 radio restarted.
+  - id: wifi_recovery_step
+    type: int
+    restore_value: no
+    initial_value: "0"
+  - id: wifi_was_connected
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  # Survives the restart that this package makes, to report it afterwards.
+  - id: wifi_recovery_restarted
+    type: bool
+    restore_value: yes
+    initial_value: "false"
+
+text_sensor:
+  - platform: template
+    id: wifi_last_outage
+    name: "Last Wi-Fi Outage"
+    icon: "mdi:wifi-alert"
+    entity_category: diagnostic
+
+interval:
+  - interval: 5s
+    then:
+      - lambda: |-
+          const uint32_t now = millis();
+          int &step = id(wifi_recovery_step);
+          if (wifi::global_wifi_component->is_connected()) {
+            if (id(wifi_recovery_restarted)) {
+              id(wifi_recovery_restarted) = false;
+              id(wifi_last_outage).publish_state("Device restarted after ${wifi_device_restart_s} s");
+            } else if (step != 0) {
+              const unsigned seconds = (now - id(wifi_lost_ms)) / 1000;
+              const char *how = step == 1 ? "reconnected by itself" : "radio restarted";
+              id(wifi_last_outage).publish_state(str_sprintf("%u s, %s", seconds, how));
+            }
+            step = 0;
+            id(wifi_was_connected) = true;
+            return;
+          }
+          if (!id(wifi_was_connected))
+            return;
+          if (step == 0) {
+            step = 1;
+            id(wifi_lost_ms) = now;
+            id(draw_display)->execute();
+            return;
+          }
+          const uint32_t offline_s = (now - id(wifi_lost_ms)) / 1000;
+          if ((step == 1 && offline_s >= ${wifi_radio_restart_s}) ||
+              (step == 2 && offline_s >= ${wifi_radio_restart_again_s})) {
+            step++;
+            id(wifi_reconnect)->execute();
+          } else if (step == 3 && offline_s >= ${wifi_device_restart_s}) {
+            // The device is the only one that can ring a timer while it is offline.
+            if (id(alert_active))
+              return;
+            for (const auto &timer : id(va).get_timers()) {
+              if (timer.is_active && timer.seconds_left > 0)
+                return;
+            }
+            ESP_LOGE("wifi_recovery", "Offline for %u s, restarting", static_cast<unsigned>(offline_s));
+            id(wifi_recovery_restarted) = true;
+            App.safe_reboot();
+          }
+
+script:
+  # Switches the radio off and on, which also starts a new scan for the best
+  # access point.
+  - id: wifi_reconnect
+    mode: single
+    then:
+      - logger.log:
+          level: WARN
+          format: "Restarting the Wi-Fi radio"
+      - wifi.disable:
+      - delay: 1s
+      - wifi.enable:
