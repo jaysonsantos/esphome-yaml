@@ -1,0 +1,82 @@
+# A tap on the face starts or stops a conversation.
+#
+# Add this package next to stackchan-voice-assistant-base.yaml. Ported from
+# StackChanAvatarDisplay::SetupUI of the original firmware, which ignores another
+# tap for two seconds. The touch events come from the touch controller and not
+# from LVGL, because the face component owns the LVGL screen.
+substitutions:
+  tap_lock_ms: "2000"
+
+globals:
+  - id: tap_started_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: "0"
+  - id: tap_possible
+    type: bool
+    restore_value: no
+    initial_value: "false"
+
+touchscreen:
+  - id: !extend touch
+    on_touch:
+      - lambda: |-
+          id(tap_started_ms) = millis();
+          id(tap_possible) = !id(face_covered);
+    on_update:
+      # A swipe is not a tap, and neither is a hand on the screen.
+      - lambda: |-
+          if (touches.size() > 1)
+            id(tap_possible) = false;
+          for (const auto &point : touches) {
+            if (std::abs(point.x - point.x_org) > 24 || std::abs(point.y - point.y_org) > 24)
+              id(tap_possible) = false;
+          }
+    on_release:
+      - if:
+          condition:
+            lambda: return id(tap_possible) && millis() - id(tap_started_ms) < 800;
+          then:
+            - script.execute: screen_tap
+
+script:
+  - id: screen_tap
+    then:
+      - if:
+          condition:
+            lambda: |-
+              static uint32_t last_ms = 0;
+              const uint32_t now = millis();
+              if (last_ms != 0 && now - last_ms < ${tap_lock_ms})
+                return false;
+              last_ms = now;
+              return true;
+          then:
+            - if:
+                condition:
+                  voice_assistant.is_running:
+                then:
+                  - voice_assistant.stop:
+                else:
+                  - if:
+                      condition:
+                        or:
+                          - media_player.is_announcing:
+                              id: speaker_media_player
+                          - lambda: return id(alert_active);
+                      then:
+                        - script.execute: dismiss_announcement
+                      else:
+                        - if:
+                            condition:
+                              and:
+                                - switch.is_off: mute
+                                - api.connected:
+                                - lambda: return !id(init_in_progress);
+                            then:
+                              - script.execute:
+                                  id: play_sound
+                                  priority: true
+                                  sound_file: "wake_word_triggered_sound"
+                              - delay: 50ms
+                              - voice_assistant.start:

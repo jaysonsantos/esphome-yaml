@@ -1,0 +1,252 @@
+# A small panel with the state of the network and the most important controls.
+#
+# Add this package next to stackchan-voice-assistant-base.yaml and
+# stackchan-wifi-recovery.yaml. Swipe down from the top edge to open it, swipe up
+# or wait 15 s to close it. It uses only things on the device, so it also works
+# without Wi-Fi and without Home Assistant.
+substitutions:
+  panel_timeout: 15s
+
+font:
+  - file:
+      type: gfonts
+      family: ${font_family}
+    id: panel_font
+    size: 18
+    bpp: 4
+    glyphsets:
+      - ${font_glyphsets}
+
+touchscreen:
+  - id: !extend touch
+    on_touch:
+      - if:
+          condition:
+            lambda: return id(face_covered);
+          then:
+            - script.execute: panel_timer
+    on_update:
+      - lambda: |-
+          if (touches.size() != 1)
+            return;
+          const auto &point = touches[0];
+          const int down = point.y - point.y_org;
+          const int across = std::abs(point.x - point.x_org);
+          // The finger reaches the glass a little below the edge of the screen.
+          if (!id(face_covered) && point.y_org < 50 && down > 60 && down > across)
+            id(panel_open)->execute();
+          else if (id(face_covered) && down < -60 && -down > 2 * across)
+            id(panel_close)->execute();
+
+interval:
+  - interval: 1s
+    then:
+      - if:
+          condition:
+            lambda: return id(face_covered);
+          then:
+            - if:
+                condition:
+                  lambda: return id(alert_active);
+                then:
+                  # A tap must reach the face to stop the ring.
+                  - script.execute: panel_close
+                else:
+                  - script.execute: panel_refresh
+
+script:
+  - id: panel_open
+    then:
+      - script.execute: panel_refresh
+      - lvgl.slider.update:
+          id: panel_volume
+          value: !lambda return id(speaker_media_player).volume * 100.0f;
+      - lvgl.slider.update:
+          id: panel_brightness
+          value: !lambda return id(lcd_backlight).remote_values.get_brightness() * 100.0f;
+      - lambda: |-
+          // The face draws its hearts and stars on the same layer.
+          lv_obj_move_foreground(id(panel));
+          id(face_covered) = true;
+      - lvgl.widget.show: panel
+      - script.execute: panel_timer
+
+  - id: panel_close
+    then:
+      - script.stop: panel_timer
+      - lvgl.widget.hide: panel
+      - lambda: id(face_covered) = false;
+
+  # Starts again with every touch.
+  - id: panel_timer
+    mode: restart
+    then:
+      - delay: ${panel_timeout}
+      - script.execute: panel_close
+
+  - id: panel_refresh
+    then:
+      - lambda: |-
+          auto *wifi = wifi::global_wifi_component;
+          const bool online = wifi->is_connected();
+          char ssid[wifi::SSID_BUFFER_SIZE] = "";
+          char ip[network::IP_ADDRESS_BUFFER_SIZE] = "";
+          if (online) {
+            wifi->wifi_ssid_to(ssid);
+            for (const auto &address : wifi->get_ip_addresses()) {
+              // The list has a fixed size and its unused entries are 0.0.0.0.
+              if (address.is_set() && address.is_ip4()) {
+                address.str_to(ip);
+                break;
+              }
+            }
+          }
+          const bool ha = api::global_api_server->is_connected();
+          lv_label_set_text(id(panel_network), online ? ssid : "No Wi-Fi");
+          if (online)
+            lv_label_set_text_fmt(id(panel_signal), "%d dBm", wifi->wifi_rssi());
+          else
+            lv_label_set_text(id(panel_signal), id(wifi_reconnect)->is_running() ? "Restarting" : "Searching");
+          lv_label_set_text(id(panel_address), online ? ip : "No address");
+          lv_label_set_text(id(panel_ha), ha ? "HA connected" : "HA not connected");
+          lv_obj_set_style_text_color(id(panel_network), lv_color_hex(online ? 0xFFFFFF : 0xFFB4AB), 0);
+          lv_obj_set_style_text_color(id(panel_ha), lv_color_hex(ha ? 0x7DDC9A : 0xFFB4AB), 0);
+
+lvgl:
+  top_layer:
+    widgets:
+      - obj:
+          id: panel
+          hidden: true
+          width: 320
+          height: 240
+          radius: 0
+          border_width: 0
+          pad_all: 0
+          bg_color: 0x101418
+          bg_opa: COVER
+          text_font: panel_font
+          text_color: 0xC2C7CF
+          scrollable: false
+          widgets:
+            - label:
+                id: panel_network
+                x: 14
+                y: 12
+                width: 196
+                height: 22
+                long_mode: dot
+                text: ""
+            - label:
+                id: panel_signal
+                align: top_right
+                x: -14
+                y: 12
+                text: ""
+            - label:
+                id: panel_address
+                x: 14
+                y: 38
+                text: ""
+            - label:
+                id: panel_ha
+                align: top_right
+                x: -14
+                y: 38
+                text: ""
+            - label:
+                x: 14
+                y: 77
+                text: "Volume"
+            - slider:
+                id: panel_volume
+                x: 122
+                y: 82
+                width: 172
+                height: 14
+                ext_click_area: 14
+                min_value: 0
+                max_value: 100
+                bg_color: 0x39414A
+                bg_opa: COVER
+                indicator:
+                  bg_color: 0x18BBF2
+                knob:
+                  bg_color: 0xFFFFFF
+                on_release:
+                  - media_player.volume_set:
+                      id: speaker_media_player
+                      volume: !lambda return x / 100.0f;
+            - label:
+                x: 14
+                y: 121
+                text: "Brightness"
+            - slider:
+                id: panel_brightness
+                x: 122
+                y: 126
+                width: 172
+                height: 14
+                ext_click_area: 14
+                # At 0 the screen would be black and the panel out of reach.
+                min_value: 10
+                max_value: 100
+                bg_color: 0x39414A
+                bg_opa: COVER
+                indicator:
+                  bg_color: 0x18BBF2
+                knob:
+                  bg_color: 0xFFFFFF
+                on_release:
+                  - light.turn_on:
+                      id: lcd_backlight
+                      brightness: !lambda return x / 100.0f;
+            - button:
+                x: 14
+                y: 166
+                width: 172
+                height: 52
+                radius: 12
+                shadow_width: 0
+                bg_color: 0x18BBF2
+                text_color: 0x00202E
+                on_click:
+                  - if:
+                      condition:
+                        lambda: return id(face_covered);
+                      then:
+                        - script.execute: wifi_reconnect
+                        - script.execute: panel_refresh
+                widgets:
+                  - label:
+                      align: center
+                      text: "Reconnect Wi-Fi"
+            - button:
+                align: top_right
+                x: -14
+                y: 166
+                width: 108
+                height: 52
+                radius: 12
+                shadow_width: 0
+                bg_color: 0x3A2A2C
+                text_color: 0xFFB4AB
+                on_click:
+                  - if:
+                      condition:
+                        lambda: return id(face_covered);
+                      then:
+                        - lambda: App.safe_reboot();
+                widgets:
+                  - label:
+                      align: center
+                      text: "Restart"
+            - obj:
+                align: bottom_mid
+                y: -6
+                width: 56
+                height: 5
+                radius: 3
+                border_width: 0
+                bg_color: 0x59626C
+                scrollable: false

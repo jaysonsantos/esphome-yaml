@@ -1,0 +1,149 @@
+# Voice timers for the StackChan voice assistant.
+#
+# Add this package next to stackchan-voice-assistant-base.yaml. Home Assistant
+# offers its timer tools only to a device that handles timer events. Home
+# Assistant owns the timers; the device keeps a copy that counts down, so a timer
+# also rings when the connection is lost at that moment. A restart of the device
+# deletes the copy: the timer then rings only if the device is connected again
+# before the timer ends.
+#
+# When a timer ends the device also sends the event
+# `esphome.stackchan_timer_finished` with `name` and `minutes`, so an automation
+# can announce it. The ring waits while an announcement plays.
+substitutions:
+  # The ring stops by itself after this time.
+  timer_ring_max_ms: "180000"
+
+audio_file:
+  - id: timer_finished_sound
+    file: ${timer_finished_sound_file}
+
+globals:
+  # Seconds since the copy of a timer reached zero without a message from Home
+  # Assistant. An entry above the limit has already rung.
+  - id: timer_overdue_s
+    type: std::map<std::string, int>
+    restore_value: no
+  - id: timer_ring_started_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: "0"
+  - id: timer_text
+    type: std::string
+    restore_value: no
+
+voice_assistant:
+  on_timer_started:
+    - lambda: id(timer_overdue_s).erase(timer.id);
+  on_timer_updated:
+    - lambda: id(timer_overdue_s).erase(timer.id);
+  on_timer_cancelled:
+    - lambda: id(timer_overdue_s).erase(timer.id);
+  on_timer_finished:
+    - if:
+        condition:
+          lambda: |-
+            const auto it = id(timer_overdue_s).find(timer.id);
+            const bool has_rung = it != id(timer_overdue_s).end() && it->second > 3;
+            id(timer_overdue_s).erase(timer.id);
+            return !has_rung;
+        then:
+          - script.execute:
+              id: timer_finished
+              name: !lambda return timer.name;
+              seconds: !lambda return timer.total_seconds;
+  on_timer_tick:
+    - lambda: |-
+        for (const auto &timer : timers) {
+          if (!timer.is_active || timer.seconds_left > 0)
+            continue;
+          // Home Assistant has three seconds to report the end first.
+          int &overdue = id(timer_overdue_s)[timer.id];
+          if (overdue <= 3 && ++overdue > 3)
+            id(timer_finished)->execute(timer.name, timer.total_seconds);
+        }
+
+script:
+  # Keeps the name of the timer in the bubble when the base script redraws it.
+  - id: !extend draw_display
+    then:
+      - if:
+          condition:
+            lambda: return id(alert_active);
+          then:
+            - stackchan_ui.set_speech:
+                id: stackchan_face
+                text: !lambda return id(timer_text);
+
+  - id: !extend head_touch_update
+    then:
+      - if:
+          condition:
+            lambda: return id(alert_active) && id(head_touch_state) != 0;
+          then:
+            - script.execute: dismiss_announcement
+
+  - id: timer_finished
+    parameters:
+      name: string
+      seconds: int
+    then:
+      - lambda: |-
+          std::string text = name;
+          if (text.empty())
+            text = seconds >= 60 ? str_sprintf("%d min", seconds / 60) : str_sprintf("%d s", seconds);
+          // Two timers can end together; one ring announces both.
+          if (id(timer_ring)->is_running() && !id(timer_text).empty())
+            id(timer_text) += ", " + text;
+          else
+            id(timer_text) = "Timer: " + text;
+      - homeassistant.event:
+          event: esphome.stackchan_timer_finished
+          data:
+            name: !lambda return name;
+            minutes: !lambda return str_sprintf("%.1f", seconds / 60.0f);
+      - script.execute: timer_ring
+      - script.execute: draw_display
+
+  - id: timer_ring
+    mode: single
+    then:
+      # Do not talk over a conversation, but do not wait for ever either.
+      - wait_until:
+          condition:
+            not:
+              voice_assistant.is_running:
+          timeout: 45s
+      - lambda: |-
+          id(alert_active) = true;
+          id(timer_ring_started_ms) = millis();
+      - script.execute: draw_display
+      - while:
+          condition:
+            lambda: return id(alert_active) && millis() - id(timer_ring_started_ms) < ${timer_ring_max_ms};
+          then:
+            - script.execute:
+                id: play_sound
+                priority: true
+                sound_file: "timer_finished_sound"
+            - wait_until:
+                condition:
+                  media_player.is_announcing:
+                    id: speaker_media_player
+                timeout: 1s
+            # Also waits for an announcement that replaced the ring.
+            - wait_until:
+                condition:
+                  not:
+                    media_player.is_announcing:
+                      id: speaker_media_player
+                timeout: 30s
+            - delay: 700ms
+            - wait_until:
+                condition:
+                  not:
+                    media_player.is_announcing:
+                      id: speaker_media_player
+                timeout: 30s
+      - lambda: id(alert_active) = false;
+      - script.execute: draw_display

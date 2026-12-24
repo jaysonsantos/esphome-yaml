@@ -1,0 +1,70 @@
+# Shows a face that matches the answer of the voice assistant.
+#
+# Add this package next to stackchan-voice-assistant-base.yaml. When an answer
+# starts, the device sends the event `esphome.stackchan_reply` with the answer in
+# `text`. A Home Assistant automation can choose a face from it and call the
+# action `<device>_stackchan_set_emotion`. The face stays until the answer ends.
+substitutions:
+  # A face that was still on its way when the answer ended is ignored for this
+  # long. Choosing one with a language model took 0.9 to 2.4 s.
+  reply_face_late: 5s
+
+voice_assistant:
+  on_tts_start:
+    - lambda: |-
+        id(remote_emotion).clear();
+        id(ignore_remote_emotion) = false;
+        id(reply_face_open) = true;
+    - script.stop: reply_face_ignore_late
+    - homeassistant.event:
+        event: esphome.stackchan_reply
+        data:
+          text: !lambda return x;
+  # A follow-up question starts to listen before `on_end` of the base package is
+  # through.
+  on_listening:
+    - script.execute: reply_face_close
+  on_end:
+    - script.execute: reply_face_close
+  on_error:
+    - script.execute: reply_face_close
+
+globals:
+  # True from the start to the end of an answer.
+  - id: reply_face_open
+    type: bool
+    restore_value: no
+    initial_value: "false"
+
+script:
+  # The base script shows the standard face of each phase and runs again during
+  # the answer, for example when the sound starts. This runs right after it.
+  - id: !extend draw_display
+    then:
+      - if:
+          condition:
+            lambda: |-
+              return id(reply_face_open) && id(voice_assistant_phase) == ${voice_assist_replying_phase_id} &&
+                     !id(remote_emotion).empty();
+          then:
+            - stackchan_ui.set_emotion:
+                id: stackchan_face
+                emotion: !lambda return id(remote_emotion);
+
+  - id: reply_face_close
+    then:
+      - if:
+          condition:
+            lambda: return id(reply_face_open) && id(remote_emotion).empty();
+          then:
+            - script.execute: reply_face_ignore_late
+      - lambda: |-
+          id(reply_face_open) = false;
+          id(remote_emotion).clear();
+
+  - id: reply_face_ignore_late
+    mode: restart
+    then:
+      - lambda: id(ignore_remote_emotion) = true;
+      - delay: ${reply_face_late}
+      - lambda: id(ignore_remote_emotion) = false;
