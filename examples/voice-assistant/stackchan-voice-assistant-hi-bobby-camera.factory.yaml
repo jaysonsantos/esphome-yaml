@@ -1,0 +1,33 @@
+# Test build: the "hi bobby" firmware with photos on request.
+#
+# It has no Bluetooth. The voice assistant leaves about 40 kB of internal RAM
+# free, and the camera needs about 57 kB of it: 21 kB static, a DMA buffer and a
+# task. Bluetooth is used only to set up the Wi-Fi, which also works over USB
+# (Improv) and with the fallback access point. So this file uses the base package
+# and not the stock factory file.
+substitutions:
+  hi_bobby_model_file: ../../micro_wake_word/hi_bobby.json
+  speaker_volume_max: "1.0"
+
+packages:
+  base: !include ../../common/stackchan-voice-assistant-base.yaml
+  wifi_recovery: !include ../../common/stackchan-wifi-recovery.yaml
+  idle_motion: !include ../../common/stackchan-idle-motion.yaml
+  reply_face: !include ../../common/stackchan-reply-face.yaml
+  timers: !include ../../common/stackchan-timers.yaml
+  tap: !include ../../common/stackchan-tap.yaml
+  panel: !include ../../common/stackchan-panel.yaml
+  hi_bobby: !include ../../common/stackchan-hi-bobby.yaml
+  wifi_realtime: !include ../../common/stackchan-wifi-realtime.yaml
+  camera: !include ../../common/stackchan-camera.yaml
+
+esphome:
+  project:
+    name: m5stack.stackchan-voice-assistant
+    version: 2026.12.1-hi-bobby.3-camera
+
+improv_serial:
+
+button:
+  - platform: restart
+    name: "Restart"

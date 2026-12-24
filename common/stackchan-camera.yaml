@@ -1,0 +1,127 @@
+# Photos on request from the camera in the head of the StackChan.
+#
+# Add this package next to stackchan-voice-assistant-base.yaml. The camera takes
+# a photo only when Home Assistant asks for one, never by itself, and the light
+# bar and the bubble show it. The switch "Camera Streaming" is the privacy
+# switch: it is off after the installation, keeps its state after a restart, and
+# in the off state the sensor does not send pictures to the processor.
+substitutions:
+  cam_frame_width: 640
+  cam_frame_height: 480
+  # A frame is converted to JPEG in software on the main loop.
+  cam_max_fps: "2"
+  # No picture without a request.
+  cam_idle_fps: "0"
+
+packages:
+  gc0308-controls: !include cameras/gc0308-controls.yaml
+
+esphome:
+  on_boot:
+    # After esp32_camera::setup() at DATA (600), which leaves the gain at 0.
+    - priority: 550
+      then:
+        - script.execute: cam_apply
+        - script.execute: camera_output
+
+# PORT.A is not available: esp32_camera wants a pin for a clock output, although
+# the camera module has its own oscillator, and GPIO2 is the only one that is not
+# wired to something inside the device.
+i2c:
+  - id: !remove ext_bus
+
+regulator:
+  - platform: axp2101
+    axp_id: axp2101_pmu
+    always_on: true
+    rails:
+      - id: rail_aldo3
+        rail: ALDO3
+        voltage: 3300mV   # camera module; BLDO1 and BLDO2 are in the base
+
+switch:
+  # Enable line of the camera module, active high.
+  - platform: gpio
+    id: camera_enable
+    internal: true
+    pin:
+      aw9523b_id: aw9523b_hub
+      number: 8
+    restore_mode: ALWAYS_ON
+
+  - id: !extend camera_streaming
+    name: "Camera Streaming"
+    restore_state: all
+    initial_state: OFF
+    on_turn_on:
+      - script.execute: camera_output
+    on_turn_off:
+      - script.execute: camera_output
+
+script:
+  # Register 0x25 of page 0 enables the outputs of the GC0308. Without them the
+  # processor gets no pixel clock and no data, whatever the software asks for.
+  - id: camera_output
+    then:
+      - lambda: |-
+          sensor_t *s = esp_camera_sensor_get();
+          if (s == nullptr)
+            return;
+          const int outputs = id(camera_streaming).state ? 0x0f : 0x00;
+          if (s->set_reg(s, 0xfe, 0xff, 0x00) != 0 || s->set_reg(s, 0x25, 0xff, outputs) != 0)
+            ESP_LOGE("camera", "The sensor did not accept the output setting");
+
+  - id: camera_signal
+    mode: restart
+    then:
+      - stackchan_ui.set_speech:
+          id: stackchan_face
+          text: "Photo"
+      - light.turn_on:
+          id: voice_assistant_leds
+          effect: none
+          red: 100%
+          green: 100%
+          blue: 100%
+          brightness: 60%
+      - delay: 10s
+      - script.execute: draw_display
+
+  - id: camera_signal_end
+    mode: restart
+    then:
+      # Long enough to see the light, the capture itself takes about a second.
+      - delay: 700ms
+      - script.stop: camera_signal
+      - script.execute: draw_display
+
+esp32_camera:
+  id: cam
+  name: "Camera"
+  icon: "mdi:camera"
+  i2c_id: bsp_bus
+  vsync_pin:
+    number: GPIO46
+    ignore_strapping_warning: true
+  href_pin: GPIO38
+  external_clock:
+    pin: GPIO2
+    frequency: 20MHz
+  pixel_clock_pin:
+    number: GPIO45
+    ignore_strapping_warning: true
+  data_pins: [GPIO39, GPIO40, GPIO41, GPIO42, GPIO15, GPIO16, GPIO48, GPIO47]
+  resolution: ${cam_frame_width}x${cam_frame_height}
+  max_framerate: ${cam_max_fps} fps
+  idle_framerate: ${cam_idle_fps} fps
+  frame_buffer_count: 1
+  frame_buffer_location: PSRAM
+  pixel_format: RGB565
+  jpeg_quality: 20
+  # The driver keeps the last frame until somebody takes it, so without the delay
+  # a request would get a picture from the time of the request before.
+  capture_delay: 500ms
+  on_capture_start:
+    - script.execute: camera_signal
+  on_capture_end:
+    - script.execute: camera_signal_end
