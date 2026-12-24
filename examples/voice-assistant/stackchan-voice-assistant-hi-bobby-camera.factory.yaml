@@ -8,12 +8,14 @@
 substitutions:
   hi_bobby_model_file: ../../micro_wake_word/hi_bobby.json
   speaker_volume_max: "1.0"
+  listen_after_interrupt: "true"
 
 packages:
   base: !include ../../common/stackchan-voice-assistant-base.yaml
   wifi_recovery: !include ../../common/stackchan-wifi-recovery.yaml
   idle_motion: !include ../../common/stackchan-idle-motion.yaml
   reply_face: !include ../../common/stackchan-reply-face.yaml
+  nod: !include ../../common/stackchan-nod.yaml
   timers: !include ../../common/stackchan-timers.yaml
   tap: !include ../../common/stackchan-tap.yaml
   panel: !include ../../common/stackchan-panel.yaml
@@ -24,7 +26,7 @@ packages:
 esphome:
   project:
     name: m5stack.stackchan-voice-assistant
-    version: 2026.12.1-hi-bobby.3-camera
+    version: 2026.12.1-hi-bobby.4-camera
 
 improv_serial:
 

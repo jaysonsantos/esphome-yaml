@@ -1,0 +1,73 @@
+# Nods or shakes the head when an answer starts with yes or no.
+#
+# Add this package next to stackchan-voice-assistant-base.yaml. It reads the
+# first word of the answer on the device, in Portuguese, English and German, so
+# it needs nothing in Home Assistant.
+voice_assistant:
+  on_tts_start:
+    - script.execute:
+        id: nod_for_answer
+        text: !lambda return x;
+
+globals:
+  # The pose at the start of the gesture. The head returns to it.
+  - id: nod_yaw
+    type: float
+    restore_value: no
+  - id: nod_pitch
+    type: float
+    restore_value: no
+
+script:
+  - id: nod_for_answer
+    parameters:
+      text: string
+    then:
+      - lambda: |-
+          size_t pos = 0;
+          while (pos < text.size() && !std::isalpha(static_cast<uint8_t>(text[pos])))
+            pos++;
+          std::string word;
+          while (pos < text.size()) {
+            if (std::isalpha(static_cast<uint8_t>(text[pos]))) {
+              word += static_cast<char>(std::tolower(static_cast<uint8_t>(text[pos++])));
+            } else if (text[pos] == '\xC3' && pos + 1 < text.size()) {  // an accented letter in UTF-8
+              word += text.substr(pos, 2);
+              pos += 2;
+            } else {
+              break;
+            }
+          }
+          const auto is = [&word](std::initializer_list<const char *> words) {
+            return std::any_of(words.begin(), words.end(), [&word](const char *other) { return word == other; });
+          };
+          // "No Brasil" and "Não sei" are not a no, so these words need a mark after them.
+          const bool alone = pos >= text.size() || strchr(",.!;:", text[pos]) != nullptr;
+          const bool yes = is({"sim", "yes", "yeah", "yep", "ja"}) || (alone && is({"claro", "sure"}));
+          const bool no = is({"nope", "nein"}) || (alone && is({"no", "não", "nao"}));
+          // Do not disturb a movement that Home Assistant started.
+          if ((yes || no) && !id(head)->is_moving())
+            id(nod_or_shake)->execute(yes);
+
+  - id: nod_or_shake
+    mode: restart
+    parameters:
+      nod: bool
+    then:
+      - lambda: |-
+          id(nod_yaw) = id(x_servo)->current_angle();
+          // Room to nod down, and away from the top, where the pitch servo stalls.
+          id(nod_pitch) = clamp(id(y_servo)->current_angle(), 12.0f, 48.0f);
+      - if:
+          condition:
+            lambda: return !std::isnan(id(nod_yaw)) && !std::isnan(id(nod_pitch));
+          then:
+            - repeat:
+                count: 5
+                then:
+                  - lambda: |-
+                      static constexpr float STEPS[] = {-1.0f, 1.0f, -1.0f, 1.0f, 0.0f};
+                      const float step = STEPS[iteration];
+                      id(head)->look_at(id(nod_yaw) + (nod ? 0.0f : 14.0f * step),
+                                        id(nod_pitch) + (nod ? 10.0f * step : 0.0f), 0, 260);
+                  - delay: 280ms

@@ -13,6 +13,10 @@ substitutions:
   # the wake word during playback before raising it.
   speaker_volume_max: "0.85"
 
+  # What the wake word does while the assistant thinks or answers: "false" only
+  # stops it, "true" stops it and listens at once, so a person can correct it.
+  listen_after_interrupt: "false"
+
   # Micro wake word models
   hi_stackchan_model_file: "https://github.com/m5stack/esphome-yaml/releases/download/2026.3.0/hi_stackchan.json"
   okay_nabu_model_file: https://github.com/kahrendt/microWakeWord/releases/download/okay_nabu_20241226.3/okay_nabu.json
@@ -1231,7 +1235,7 @@ micro_wake_word:
               condition:
                 voice_assistant.is_running:
               then:
-                - voice_assistant.stop:
+                - script.execute: interrupt_assistant
               # Stop any other media player announcement. This only dismisses
               # the announcement; say the wake word again to start a command.
               else:
@@ -1759,6 +1763,43 @@ script:
               - lambda: return !id(mww).is_running();
           then:
             - micro_wake_word.start
+
+  - id: interrupt_assistant
+    then:
+      - if:
+          condition:
+            lambda: return ${listen_after_interrupt};
+          then:
+            # While it listens, the name is a part of the sentence.
+            - if:
+                condition:
+                  lambda: |-
+                    return id(voice_assistant_phase) == ${voice_assist_thinking_phase_id} ||
+                           id(voice_assistant_phase) == ${voice_assist_replying_phase_id};
+                then:
+                  - voice_assistant.stop:
+                  - wait_until:
+                      condition:
+                        not:
+                          voice_assistant.is_running:
+                      timeout: 5s
+                  # `on_end` waits for the same moment and then shows the idle phase.
+                  - delay: 300ms
+                  - if:
+                      condition:
+                        and:
+                          - not:
+                              voice_assistant.is_running:
+                          - switch.is_off: mute
+                      then:
+                        - script.execute:
+                            id: play_sound
+                            priority: true
+                            sound_file: "wake_word_triggered_sound"
+                        - delay: 50ms
+                        - voice_assistant.start:
+          else:
+            - voice_assistant.stop:
 
   # Ends a ring, an announcement or a message from Home Assistant.
   - id: dismiss_announcement
