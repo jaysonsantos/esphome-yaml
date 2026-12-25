@@ -28,7 +28,7 @@ wifi:
 
 esphome:
   project:
-    version: 2026.12.1-hi-bobby.5
+    version: 2026.12.1-hi-bobby.6
 
 button:
   # "Restart SoC" asks the PMIC for a power cycle, which did not restart the

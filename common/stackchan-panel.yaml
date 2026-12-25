@@ -1,7 +1,7 @@
 # A small panel with the state of the network and the most important controls.
 #
-# Add this package next to stackchan-voice-assistant-base.yaml and
-# stackchan-wifi-recovery.yaml. Swipe down from the top edge to open it, swipe up
+# Add this package next to stackchan-voice-assistant-base.yaml,
+# stackchan-wifi-recovery.yaml and stackchan-idle-motion.yaml. Swipe down from the top edge to open it, swipe up
 # or wait 15 s to close it. It uses only things on the device, so it also works
 # without Wi-Fi and without Home Assistant.
 substitutions:
@@ -16,6 +16,13 @@ font:
     bpp: 4
     glyphsets:
       - ${font_glyphsets}
+
+globals:
+  # The level of "Idle movement" that the button switches back on. 2 is Medium.
+  - id: panel_head_level
+    type: int
+    restore_value: yes
+    initial_value: "2"
 
 touchscreen:
   - id: !extend touch
@@ -112,8 +119,11 @@ script:
           lv_obj_set_style_text_color(id(panel_network), lv_color_hex(online ? 0xFFFFFF : 0xFFB4AB), 0);
           lv_obj_set_style_text_color(id(panel_ha), lv_color_hex(ha ? 0x7DDC9A : 0xFFB4AB), 0);
           const bool muted = id(mute).state;
-          lv_label_set_text(id(panel_mic_text), muted ? "Microphone is off" : "Microphone is on");
+          lv_label_set_text(id(panel_mic_text), muted ? "Mic is off" : "Mic is on");
           lv_obj_set_style_bg_color(id(panel_mic), lv_color_hex(muted ? 0xB3261E : 0x39414A), 0);
+          const bool still = id(idle_motion_level).active_index().value_or(0) == 0;
+          lv_label_set_text(id(panel_head_text), still ? "Head is still" : "Head moves");
+          lv_obj_set_style_bg_color(id(panel_head), lv_color_hex(still ? 0xB3261E : 0x39414A), 0);
 
 lvgl:
   top_layer:
@@ -210,7 +220,7 @@ lvgl:
                 id: panel_mic
                 x: 14
                 y: 132
-                width: 292
+                width: 141
                 height: 42
                 radius: 12
                 shadow_width: 0
@@ -226,6 +236,37 @@ lvgl:
                 widgets:
                   - label:
                       id: panel_mic_text
+                      align: center
+                      text: ""
+            # The same setting as "Idle movement" in Home Assistant. It stops the
+            # automatic movement; a command can still move the head.
+            - button:
+                id: panel_head
+                align: top_right
+                x: -14
+                y: 132
+                width: 141
+                height: 42
+                radius: 12
+                shadow_width: 0
+                bg_color: 0x39414A
+                text_color: 0xFFFFFF
+                on_click:
+                  - if:
+                      condition:
+                        lambda: return id(face_covered);
+                      then:
+                        - lambda: |-
+                            const int level = id(idle_motion_level).active_index().value_or(0);
+                            if (level > 0)
+                              id(panel_head_level) = level;
+                            id(idle_motion_level).make_call().set_index(level > 0 ? 0 : id(panel_head_level)).perform();
+                            if (level > 0)
+                              id(idle_motion_abort).execute();
+                        - script.execute: panel_refresh
+                widgets:
+                  - label:
+                      id: panel_head_text
                       align: center
                       text: ""
             - button:

@@ -27,7 +27,7 @@ packages:
 esphome:
   project:
     name: m5stack.stackchan-voice-assistant
-    version: 2026.12.1-hi-bobby.5-camera
+    version: 2026.12.1-hi-bobby.6-camera
 
 improv_serial:
 

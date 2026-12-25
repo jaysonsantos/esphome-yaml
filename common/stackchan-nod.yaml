@@ -1,8 +1,9 @@
 # Nods or shakes the head when an answer starts with yes or no.
 #
-# Add this package next to stackchan-voice-assistant-base.yaml. It reads the
-# first word of the answer on the device, in Portuguese, English and German, so
-# it needs nothing in Home Assistant.
+# Add this package next to stackchan-voice-assistant-base.yaml and
+# stackchan-idle-motion.yaml. It reads the first word of the answer on the
+# device, in Portuguese, English and German, so it needs nothing in Home
+# Assistant. "Idle movement" set to "Off" keeps the head still here too.
 voice_assistant:
   on_tts_start:
     - script.execute:
@@ -45,6 +46,8 @@ script:
           const bool alone = pos >= text.size() || strchr(",.!;:", text[pos]) != nullptr;
           const bool yes = is({"sim", "yes", "yeah", "yep", "ja"}) || (alone && is({"claro", "sure"}));
           const bool no = is({"nope", "nein"}) || (alone && is({"no", "não", "nao"}));
+          if (id(idle_motion_level).active_index().value_or(0) == 0)
+            return;
           // Do not disturb a movement that Home Assistant started.
           if ((yes || no) && !id(head)->is_moving())
             id(nod_or_shake)->execute(yes);
