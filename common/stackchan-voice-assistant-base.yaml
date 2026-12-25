@@ -267,6 +267,11 @@ globals:
     type: bool
     restore_value: no
     initial_value: "false"
+  # True while the robot must sleep. The head then makes no idle movement.
+  - id: asleep
+    type: bool
+    restore_value: no
+    initial_value: "false"
   # Shared animation cursor so switching effects does not jump the pattern.
   - id: led_animation_index
     type: int

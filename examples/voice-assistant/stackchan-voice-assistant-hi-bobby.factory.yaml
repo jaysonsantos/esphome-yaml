@@ -17,6 +17,7 @@ packages:
   nod: !include ../../common/stackchan-nod.yaml
   timers: !include ../../common/stackchan-timers.yaml
   tap: !include ../../common/stackchan-tap.yaml
+  sleep: !include ../../common/stackchan-sleep.yaml
   panel: !include ../../common/stackchan-panel.yaml
   hi_bobby: !include ../../common/stackchan-hi-bobby.yaml
   wifi_realtime: !include ../../common/stackchan-wifi-realtime.yaml
@@ -29,7 +30,7 @@ wifi:
 
 esphome:
   project:
-    version: 2026.12.1-hi-bobby.7
+    version: 2026.12.1-hi-bobby.8
 
 button:
   # "Restart SoC" asks the PMIC for a power cycle, which did not restart the

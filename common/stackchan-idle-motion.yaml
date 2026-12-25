@@ -135,7 +135,7 @@ script:
             or:
               - lambda: |-
                   return id(voice_assistant_phase) != ${voice_assist_idle_phase_id} || id(init_in_progress) ||
-                         id(head_touch_state) != 0 || id(head_pet_moved);
+                         id(head_touch_state) != 0 || id(head_pet_moved) || id(asleep);
               - switch.is_on: mute
               - voice_assistant.is_running:
               - media_player.is_announcing:

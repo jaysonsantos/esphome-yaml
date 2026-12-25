@@ -1,0 +1,134 @@
+# Lets the robot sleep: eyes closed, head down, screen almost dark.
+#
+# Add this package next to stackchan-voice-assistant-base.yaml and
+# stackchan-tap.yaml. The switch "Sleep" starts it, so a Home Assistant script
+# can offer it to the voice agent. During a conversation the robot first ends its
+# answer.
+#
+# The wake word still works. A conversation in which the robot understood
+# something ends the sleep, and so does a tap or a pet. A false activation in the
+# night does not: the robot listens, hears nothing, and sleeps again.
+substitutions:
+  sleep_brightness: "0.03"
+
+globals:
+  # True while the sleeping pose and the dark screen are active. During a
+  # conversation it is false, also when the robot will sleep again after it.
+  - id: sleep_shown
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  # What to put back at the end of the sleep. The pitch is NAN while the head is
+  # not in the sleeping pose.
+  - id: sleep_old_brightness
+    type: float
+    restore_value: no
+  - id: sleep_old_pitch
+    type: float
+    restore_value: no
+    initial_value: "NAN"
+
+switch:
+  - platform: template
+    id: sleep_switch
+    name: "Sleep"
+    icon: "mdi:sleep"
+    lambda: return id(asleep);
+    turn_on_action:
+      - lambda: id(asleep) = true;
+      - script.execute: draw_display
+    turn_off_action:
+      - lambda: id(asleep) = false;
+      - script.execute: draw_display
+
+voice_assistant:
+  # The agent switches the sleep on after this, so "go to sleep" still works
+  # while the robot sleeps.
+  on_stt_end:
+    - lambda: |-
+        if (!x.empty())
+          id(asleep) = false;
+
+script:
+  # Runs at each change of the phase, so it sees the end of an answer.
+  - id: !extend draw_display
+    then:
+      - script.execute: sleep_update
+
+  - id: !extend screen_tap
+    then:
+      - script.execute: sleep_end
+
+  - id: !extend head_touch_update
+    then:
+      # State 2 is a stroke. A hand that only carries the robot does not wake it.
+      - if:
+          condition:
+            lambda: return id(asleep) && id(head_touch_state) == 2;
+          then:
+            - script.execute: sleep_end
+
+  - id: sleep_end
+    then:
+      - if:
+          condition:
+            lambda: return id(asleep);
+          then:
+            - lambda: id(asleep) = false;
+            - script.execute: draw_display
+
+  - id: sleep_update
+    then:
+      - lambda: |-
+          const int phase = id(voice_assistant_phase);
+          const bool quiet = phase == ${voice_assist_idle_phase_id} || phase == ${voice_assist_muted_phase_id};
+          const bool show = id(asleep) && quiet && !id(alert_active) && !id(init_in_progress);
+          if (show != id(sleep_shown)) {
+            id(sleep_shown) = show;
+            auto screen = id(lcd_backlight).make_call();
+            if (show) {
+              const auto &light = id(lcd_backlight).remote_values;
+              id(sleep_old_brightness) = light.is_on() ? light.get_brightness() : 0.0f;
+              if (light.is_on())
+                screen.set_brightness(${sleep_brightness}).set_transition_length(2000).perform();
+            } else {
+              // Keep a brightness that a person selected during the sleep.
+              const auto &light = id(lcd_backlight).remote_values;
+              if (id(sleep_old_brightness) > 0.0f && light.is_on() &&
+                  std::fabs(light.get_brightness() - ${sleep_brightness}) < 0.01f)
+                screen.set_brightness(id(sleep_old_brightness)).perform();
+            }
+          }
+
+          // The head stays down until the robot understood something. The noise of
+          // the servos would hide the first words.
+          const float yaw = id(x_servo)->current_angle();
+          const float pitch = id(y_servo)->current_angle();
+          if (std::isnan(yaw) || std::isnan(pitch))
+            return;  // no servo feedback yet
+          if (show && std::isnan(id(sleep_old_pitch))) {
+            id(sleep_old_pitch) = pitch;
+            id(head)->look_at(yaw, 0.0f, 0, 1500);
+          } else if (!id(asleep) && !std::isnan(id(sleep_old_pitch))) {
+            // A head that a person moved during the sleep stays there.
+            if (pitch < 6.0f)
+              id(head)->look_at(yaw, id(sleep_old_pitch), 0, 600);
+            id(sleep_old_pitch) = NAN;
+          }
+      - if:
+          condition:
+            lambda: return id(sleep_shown);
+          then:
+            - stackchan_ui.set_emotion:
+                id: stackchan_face
+                emotion: "sleepy"
+            - if:
+                condition:
+                  lambda: |-
+                    // Without a connection or a microphone, the bubble says so.
+                    return id(voice_assistant_phase) == ${voice_assist_idle_phase_id} &&
+                           wifi::global_wifi_component->is_connected() && api::global_api_server->is_connected();
+                then:
+                  - stackchan_ui.set_speech:
+                      id: stackchan_face
+                      text: "Zzz"

@@ -11,11 +11,14 @@ logger:
     then:
       # Only the wake words and the state of the assistant: no spoken text.
       - lambda: |-
+          // The message starts with a colour code and "[D][tag:line]: ".
+          const char *text = strstr(message, "]: ");
+          text = text == nullptr ? message : text + 3;
           const bool wake_word = strcmp(tag, "micro_wake_word") == 0;
           const bool assistant = strcmp(tag, "voice_assistant") == 0 &&
-                                 (level <= ESPHOME_LOG_LEVEL_WARN || strncmp(message, "State changed", 13) == 0);
+                                 (level <= ESPHOME_LOG_LEVEL_WARN || strncmp(text, "State changed", 13) == 0);
           if (wake_word || assistant)
-            id(voice_log).publish_state(std::string(message).substr(0, 200));
+            id(voice_log).publish_state(std::string(text, strcspn(text, "\033")).substr(0, 200));
 
 text_sensor:
   - platform: template
