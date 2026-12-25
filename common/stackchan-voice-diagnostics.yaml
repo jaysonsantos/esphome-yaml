@@ -1,0 +1,48 @@
+# Keeps the wake word engine running and shows in Home Assistant what it does.
+#
+# Add this package next to stackchan-voice-assistant-base.yaml. ESPHome stops the
+# wake word engine after an error, for example when a model does not load, and
+# starts it again only at the end of a conversation. A person who uses only the
+# voice can then not start one. The log makes it possible to find the cause
+# without a USB cable.
+logger:
+  on_message:
+    level: DEBUG
+    then:
+      # Only the wake words and the state of the assistant: no spoken text.
+      - lambda: |-
+          const bool wake_word = strcmp(tag, "micro_wake_word") == 0;
+          const bool assistant = strcmp(tag, "voice_assistant") == 0 &&
+                                 (level <= ESPHOME_LOG_LEVEL_WARN || strncmp(message, "State changed", 13) == 0);
+          if (wake_word || assistant)
+            id(voice_log).publish_state(std::string(message).substr(0, 200));
+
+text_sensor:
+  - platform: template
+    id: voice_log
+    name: "Voice Log"
+    icon: "mdi:text-box-search-outline"
+    entity_category: diagnostic
+    update_interval: never
+
+binary_sensor:
+  # Goes on when the engine hears speech. If it stays off while somebody speaks,
+  # the engine gets no sound.
+  - platform: template
+    name: "Voice Heard"
+    device_class: sound
+    entity_category: diagnostic
+    lambda: return id(mww).is_running() && id(mww).get_vad_state();
+    filters:
+      - delayed_off: 2s
+
+interval:
+  - interval: 10s
+    then:
+      - if:
+          condition:
+            not:
+              voice_assistant.is_running:
+          then:
+            # Does nothing while the engine runs or the microphone is off.
+            - script.execute: start_wake_word

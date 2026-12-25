@@ -16,6 +16,7 @@ packages:
   wifi_recovery: !include ../../common/stackchan-wifi-recovery.yaml
   idle_motion: !include ../../common/stackchan-idle-motion.yaml
   reply_face: !include ../../common/stackchan-reply-face.yaml
+  voice_diagnostics: !include ../../common/stackchan-voice-diagnostics.yaml
   nod: !include ../../common/stackchan-nod.yaml
   timers: !include ../../common/stackchan-timers.yaml
   tap: !include ../../common/stackchan-tap.yaml
@@ -27,7 +28,7 @@ packages:
 esphome:
   project:
     name: m5stack.stackchan-voice-assistant
-    version: 2026.12.1-hi-bobby.6-camera
+    version: 2026.12.1-hi-bobby.7-camera
 
 improv_serial:
 

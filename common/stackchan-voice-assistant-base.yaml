@@ -1773,9 +1773,7 @@ script:
             # While it listens, the name is a part of the sentence.
             - if:
                 condition:
-                  lambda: |-
-                    return id(voice_assistant_phase) == ${voice_assist_thinking_phase_id} ||
-                           id(voice_assistant_phase) == ${voice_assist_replying_phase_id};
+                  lambda: return id(voice_assistant_phase) != ${voice_assist_listening_phase_id};
                 then:
                   - voice_assistant.stop:
                   - wait_until:
